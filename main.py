@@ -5,6 +5,7 @@ from PyQt6.QtGui import *
 
 from shape_factory import ShapeFactory
 from brush_shape import BrushShape
+from polyline_shape import PolylineShape
 from tool_manager import ToolManager
 from drawing import Drawing
 from canvas_view import CanvasView
@@ -38,6 +39,7 @@ class SimpleEditor(QMainWindow):
         self.current_shape = None
         self.last_point = None
         self.current_path = None
+        self.current_polyline = None
         self.start_select_point = None
         self.rubber_band_item = None
 
@@ -85,6 +87,10 @@ class SimpleEditor(QMainWindow):
 
             if internal == "select":
                 btn.setChecked(True)
+
+        btn_close = QPushButton("Замкнуть")
+        btn_close.clicked.connect(self.close_polyline)
+        layout.addWidget(btn_close)
 
         layout.addWidget(QLabel("<br><b>Толщина кисти</b>"))
         self.width_spin = QSpinBox()
@@ -172,9 +178,13 @@ class SimpleEditor(QMainWindow):
 
         :param tool: внутреннее имя инструмента
         """
+        self.current_polyline = None
         self.tool_manager.set_tool(tool)
         readable = self.tool_manager.get_readable_name(tool)
         self.statusBar().showMessage(f"Инструмент: {readable}")
+
+        if tool == "polyline":
+            self.drawing.scene.clearSelection()
 
         if tool != "select":
             self.drawing.set_selection(None)
@@ -193,8 +203,13 @@ class SimpleEditor(QMainWindow):
                 shape = self.drawing.find_shape_by_item(item)
                 if shape:
                     pen = QPen(QColor(color.name()), shape.pen_width)
+                    if isinstance(shape, PolylineShape):
+                        pen = item.pen()
+                        pen.setColor(color)
                     item.setPen(pen)
                     shape.pen_color = color.name()
+                    if isinstance(shape, PolylineShape) and len(shape.points) == 1:
+                        item.setBrush(QBrush(color))
 
     def choose_fill_color(self):
         """
@@ -208,6 +223,8 @@ class SimpleEditor(QMainWindow):
 
             for item in self.drawing.scene.selectedItems():
                 shape = self.drawing.find_shape_by_item(item)
+                if isinstance(shape, PolylineShape) and not shape.closed:
+                    continue
                 if shape and not isinstance(shape, BrushShape):
                     item.setBrush(QBrush(QColor(color.name())))
                     shape.fill_color = color.name()
@@ -219,6 +236,49 @@ class SimpleEditor(QMainWindow):
         :param value: новая толщина в пикселях
         """
         self.pen_width = value
+
+    def add_polyline_point(self, pos):
+        """
+        Добавляет вершину текущей линии
+
+        :param pos: координаты вершины на сцене
+        """
+        if self.current_polyline is None:
+            shape = PolylineShape([pos], self.pen_color.name(), self.pen_width)
+            shape.draw(self.drawing.scene)
+            shape.item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, True)
+            shape.item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, True)
+            self.drawing.add_shape(shape)
+            self.current_polyline = shape
+            self.statusBar().showMessage("Линия: укажите следующую точку")
+            return
+
+        shape = self.current_polyline
+        if pos == shape.points[-1]:
+            return
+        shape.points.append(pos)
+        shape.update_path()
+        self.statusBar().showMessage("Линия: щелчок добавляет точку, Enter завершает")
+
+    def close_polyline(self):
+        """
+        Замыкает текущую или выделенную ломаную
+        """
+        shape = self.current_polyline
+        if shape is None and self.tool_manager.current_tool == "select":
+            for item in self.drawing.scene.selectedItems():
+                selected = self.drawing.find_shape_by_item(item)
+                if isinstance(selected, PolylineShape) and not selected.closed:
+                    shape = selected
+                    break
+
+        if shape is None:
+            self.statusBar().showMessage("Выберите открытую линию или начните рисовать её")
+        elif shape.close():
+            self.current_polyline = None
+            self.statusBar().showMessage("Линия замкнута, теперь её можно залить")
+        else:
+            self.statusBar().showMessage("Для замыкания нужны три точки")
 
     def mouse_press(self, event):
         """
@@ -247,6 +307,10 @@ class SimpleEditor(QMainWindow):
 
         if self.tool_manager.current_tool == "fill":
             self.fill_at(pos)
+            return
+
+        if self.tool_manager.current_tool == "polyline":
+            self.add_polyline_point(pos)
             return
 
         if self.tool_manager.current_tool == "brush":
@@ -323,6 +387,9 @@ class SimpleEditor(QMainWindow):
         """
         if event.button() != Qt.MouseButton.LeftButton: return
 
+        if self.tool_manager.current_tool == "polyline":
+            return
+
         if self.tool_manager.current_tool == "select":
             if self.rubber_band_item is not None:
                 rect = self.rubber_band_item.rect()
@@ -398,8 +465,11 @@ class SimpleEditor(QMainWindow):
                 break
 
         if target_item:
-            target_item.setBrush(QBrush(self.fill_color))
             shape = self.drawing.find_shape_by_item(target_item)
+            if isinstance(shape, PolylineShape) and not shape.closed:
+                self.statusBar().showMessage("Перед заливкой замкните линию")
+                return
+            target_item.setBrush(QBrush(self.fill_color))
             if shape:
                 shape.fill_color = self.fill_color.name()
             self.statusBar().showMessage(f"Фигура залита")
@@ -411,6 +481,7 @@ class SimpleEditor(QMainWindow):
         """
         Очищает холст от всех фигур
         """
+        self.current_polyline = None
         self.drawing.clear()
         self.statusBar().showMessage("Холст очищен")
 
@@ -429,6 +500,7 @@ class SimpleEditor(QMainWindow):
         """
         path, _ = QFileDialog.getOpenFileName(self, "Загрузить", "", "Text (*.txt)")
         if path:
+            self.current_polyline = None
             self.drawing.load_from_file(path)
             self.statusBar().showMessage(f"Загружено: {path}")
 
@@ -438,7 +510,11 @@ class SimpleEditor(QMainWindow):
 
         :param event: событие нажатия клавиши
         """
-        if event.key() == Qt.Key.Key_Delete:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.current_polyline is not None:
+            self.current_polyline = None
+            self.statusBar().showMessage("Линия завершена")
+            event.accept()
+        elif event.key() == Qt.Key.Key_Delete:
             for item in self.drawing.scene.selectedItems():
                 shape = self.drawing.find_shape_by_item(item)
                 if shape:

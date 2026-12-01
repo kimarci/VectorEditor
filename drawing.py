@@ -1,6 +1,6 @@
 from PyQt6.QtWidgets import QGraphicsScene, QGraphicsItem
 from PyQt6.QtGui import QPen, QBrush, QColor, QPainterPath
-from PyQt6.QtCore import Qt, QRectF
+from PyQt6.QtCore import Qt, QPointF, QRectF
 
 from rectangle_shape import RectangleShape
 from ellipse_shape import EllipseShape
@@ -8,6 +8,7 @@ from parallelogram_shape import ParallelogramShape
 from triangle_shape import TriangleShape
 from rhombus_shape import RhombusShape
 from brush_shape import BrushShape
+from polyline_shape import PolylineShape
 
 class Drawing:
     """
@@ -163,6 +164,15 @@ class Drawing:
                     else:
                         path_obj.lineTo(px, py)
                 shape = BrushShape(path_obj, params["pen"], int(params["width"]))
+            elif shape_type == "POLYLINE":
+                points = [
+                    QPointF(*map(float, point.split(",")))
+                    for point in params["points"].split(":")
+                ]
+                shape = PolylineShape(
+                    points, params["pen"], int(params["width"]),
+                    params["fill"], params["closed"] == "1"
+                )
 
             if shape:
                 shape.draw(self.scene)
@@ -174,4 +184,10 @@ class Drawing:
                     center = shape.item.boundingRect().center()
                     shape.item.setTransformOriginPoint(center)
                     shape.item.setRotation(shape.rotation)
+                if isinstance(shape, PolylineShape):
+                    shape.item.setTransformOriginPoint(float(params["ox"]), float(params["oy"]))
+                    shape.item.setPos(float(params["dx"]), float(params["dy"]))
+                    rect = shape.item.sceneBoundingRect()
+                    shape.x, shape.y = rect.x(), rect.y()
+                    shape.w, shape.h = rect.width(), rect.height()
                 self.shapes.append(shape)

@@ -9,6 +9,7 @@ class ToolManager:
     TOOLS = [
         ("select", "Выбрать"),
         ("brush", "Кисть"),
+        ("polyline", "Линия"),
         ("rectangle", "Прямоугольник"),
         ("ellipse", "Овал"),
         ("parallelogram", "Параллелограмм"),
